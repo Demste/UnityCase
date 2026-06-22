@@ -9,20 +9,34 @@ namespace SmartCompanion
         [Header("UI")]
         [SerializeField] private TMP_InputField commandInput;
         [SerializeField] private Button analyzeButton;
+        [SerializeField] private Button voiceButton;
         [SerializeField] private TMP_Text replyText;
         [SerializeField] private TMP_Text debugJsonText;
+        [SerializeField] private TMP_Text voiceStatusText;
+
+        [Header("Voice")]
+        [SerializeField] private bool speakReplies = true;
+        [SerializeField] private string speechLanguage = "en-US";
+        [SerializeField] private string ttsLanguage = "en-US";
 
         [Header("Companion")]
         [SerializeField] private CompanionBrain companionBrain;
         [SerializeField] private CompanionContextProvider contextProvider;
 
         private const string BridgeClassName = "com.mehmet.pythonbridge.PythonBridge";
+        private const string SpeechBridgeClassName = "com.mehmet.pythonbridge.SpeechToTextBridge";
+        private const string TtsBridgeClassName = "com.mehmet.pythonbridge.TextToSpeechBridge";
 
         private void Awake()
         {
             if (analyzeButton != null)
             {
                 analyzeButton.onClick.AddListener(OnAnalyzeClicked);
+            }
+
+            if (voiceButton != null)
+            {
+                voiceButton.onClick.AddListener(OnVoiceClicked);
             }
         }
 
@@ -32,12 +46,41 @@ namespace SmartCompanion
             {
                 analyzeButton.onClick.RemoveListener(OnAnalyzeClicked);
             }
+
+            if (voiceButton != null)
+            {
+                voiceButton.onClick.RemoveListener(OnVoiceClicked);
+            }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (AndroidJavaClass speechBridge = new AndroidJavaClass(SpeechBridgeClassName))
+                {
+                    speechBridge.CallStatic("stopListening");
+                }
+
+                using (AndroidJavaClass ttsBridge = new AndroidJavaClass(TtsBridgeClassName))
+                {
+                    ttsBridge.CallStatic("shutdown");
+                }
+            }
+            catch (AndroidJavaException e)
+            {
+                Debug.LogWarning("[SmartCompanion] Voice bridge cleanup failed: " + e.Message);
+            }
+#endif
         }
 
         private void OnAnalyzeClicked()
         {
             string command = commandInput != null ? commandInput.text : string.Empty;
 
+            ProcessCommandText(command);
+        }
+
+        private void ProcessCommandText(string command)
+        {
             if (string.IsNullOrWhiteSpace(command))
             {
                 SetReply("Type a command first.");
@@ -81,6 +124,101 @@ namespace SmartCompanion
             {
                 companionBrain.ApplyCommand(result);
             }
+
+            if (speakReplies && !string.IsNullOrWhiteSpace(result.reply))
+            {
+                SpeakReply(result.reply);
+            }
+        }
+
+        public void OnVoiceClicked()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            SetVoiceStatus("Listening...");
+
+            try
+            {
+                using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (AndroidJavaClass bridge = new AndroidJavaClass(SpeechBridgeClassName))
+                {
+                    // UnitySendMessage targets by GameObject name, so this object's name must be unique in the scene.
+                    bridge.CallStatic(
+                        "startListening",
+                        activity,
+                        gameObject.name,
+                        "OnSpeechResult",
+                        "OnSpeechError",
+                        speechLanguage
+                    );
+                }
+            }
+            catch (AndroidJavaException e)
+            {
+                OnSpeechError("speech_bridge_error: " + e.Message);
+            }
+#else
+            const string message = "Voice input runs only on Android device build.";
+            SetVoiceStatus(message);
+            SetReply(message);
+#endif
+        }
+
+        public void OnSpeechResult(string recognizedText)
+        {
+            if (string.IsNullOrWhiteSpace(recognizedText))
+            {
+                OnSpeechError("speech_empty_result");
+                return;
+            }
+
+            SetVoiceStatus("Heard: " + recognizedText);
+
+            if (commandInput != null)
+            {
+                commandInput.text = recognizedText;
+            }
+
+            ProcessCommandText(recognizedText);
+        }
+
+        public void OnSpeechError(string error)
+        {
+            string message;
+            if (error == "microphone_permission_requested")
+            {
+                message = "Microphone permission requested. Grant it, then press the mic button again.";
+            }
+            else if (error == "microphone_permission_denied")
+            {
+                message = "Microphone permission is required for voice input.";
+            }
+            else
+            {
+                message = "Voice input error: " + (string.IsNullOrEmpty(error) ? "unknown" : error);
+            }
+
+            SetVoiceStatus(message);
+            SetReply(message);
+        }
+
+        private void SpeakReply(string reply)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (AndroidJavaClass bridge = new AndroidJavaClass(TtsBridgeClassName))
+                {
+                    bridge.CallStatic("speak", activity, reply, ttsLanguage);
+                }
+            }
+            catch (AndroidJavaException e)
+            {
+                Debug.LogWarning("[SmartCompanion] Text-to-speech failed: " + e.Message);
+            }
+#endif
         }
 
         private string AnalyzeCommand(string command, string contextJson)
@@ -129,6 +267,14 @@ namespace SmartCompanion
             if (replyText != null)
             {
                 replyText.text = message;
+            }
+        }
+
+        private void SetVoiceStatus(string message)
+        {
+            if (voiceStatusText != null)
+            {
+                voiceStatusText.text = message;
             }
         }
 
