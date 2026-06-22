@@ -1,0 +1,41 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url "https://chaquo.com/maven" }
+    }
+    dependencies {
+        classpath "com.chaquo.python:gradle:17.0.0"
+    }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'com.chaquo.python'
+
+android {
+    namespace "com.mehmet.pythonbridge"
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+
+        ndk {
+            // Real Android phone target. Add "x86_64" only if you test on emulator.
+            abiFilters "arm64-v8a"
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+
+        buildPython "C:/Users/3mehm/AppData/Local/Programs/Python/Python310/python.exe"
+
+        pip {
+            install "click==8.1.8"
+            install "pydantic==1.10.26"
+            install "spacy==3.8.7"
+        }
+    }
+}
